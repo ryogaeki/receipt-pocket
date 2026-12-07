@@ -1,0 +1,25 @@
+Receipt Pocket — Third-party software notices
+
+HEIC/HEIF conversion uses heic-to 1.6.7 by Hopper Gee, licensed under the GNU
+Lesser General Public License version 3 (or, at your option, any later version).
+The original, unmodified CSP ES module is dynamically loaded from
+vendor/heic-to.js only when a browser cannot open a HEIC image natively.
+
+Library source and build instructions:
+https://github.com/hoppergee/heic-to
+https://registry.npmjs.org/heic-to/-/heic-to-1.6.7.tgz
+
+heic-to includes libheif 1.23.7 and its HEVC decoder libde265. These components
+are covered by the LGPL; their source, notices, and build instructions are at:
+https://github.com/strukturag/libheif/tree/v1.23.7
+https://github.com/strukturag/libde265
+
+Full license texts distributed with this application:
+licenses/GPL-3.0.txt
+licenses/LGPL-3.0.txt
+vendor/heic-to-LICENSE.txt
+
+The library is distributed without warranty. The conversion module is kept
+separate and replaceable. To use an interface-compatible modified version,
+replace vendor/heic-to.js or update scripts/vendor.mjs, then rebuild and serve
+the app; application source and rebuilding instructions are in the repository.

@@ -81,6 +81,10 @@ try {
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
   await mobile.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort());
   const phone = await mobile.newPage(); phone.on('pageerror', e => errors.push(e.message));
+  await phone.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener('securitypolicyviolation', event => window.__cspViolations.push(event.effectiveDirective));
+  });
   phone.on('requestfailed', req => { if (req.url().includes('generativelanguage.googleapis.com')) console.error('Mock API request failed:', req.failure()?.errorText); });
   await phone.goto(base);
   await phone.getByRole('heading', { name: '毎日の買いもの' }).waitFor();
@@ -90,6 +94,46 @@ try {
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   ok('home fits 390px and 320px mobile widths without horizontal overflow');
   await phone.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await phone.evaluate(() => performance.getEntriesByType('resource').some(r => r.name.includes('/vendor/heic-to.js'))), false);
+  const heic = await readFile('tests/fixtures/receipt.heic');
+  await phone.locator('#photo-input').setInputFiles({ name: 'receipt.HEIC', mimeType: 'image/heic', buffer: heic });
+  await phone.getByRole('button', { name: 'この写真を読み取る' }).waitFor();
+  const preview = phone.getByRole('img', { name: '読み取り前のレシート写真' });
+  await preview.waitFor();
+  await preview.evaluate(img => img.decode());
+  const pixels = await preview.evaluate(img => {
+    const canvas = document.createElement('canvas'); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d'); ctx.drawImage(img, 0, 0);
+    return { src: img.src.slice(0, 23), width: img.naturalWidth, height: img.naturalHeight, corners: [[32,48],[96,48],[32,144],[96,144]].map(([x,y]) => [...ctx.getImageData(x,y,1,1).data].slice(0,3)) };
+  });
+  assert.ok(pixels.src.startsWith('data:image/jpeg;'));
+  assert.equal(pixels.width, 128); assert.equal(pixels.height, 192);
+  const colors = [[220,40,40],[40,200,80],[40,80,220],[240,210,30]];
+  colors.forEach((rgb, i) => rgb.forEach((channel, j) => assert.ok(Math.abs(channel - pixels.corners[i][j]) < 35, 'HEIC pixels and orientation should survive conversion')));
+  assert.deepEqual(await phone.evaluate(() => window.__cspViolations), []);
+  ok('real HEIC decodes to a non-blank JPEG under the app CSP, preserving dimensions and color orientation');
+  await phone.getByRole('button', { name: '写真を選び直す' }).click();
+  const edgeCases = [
+    { name: 'photo.HeIf', mimeType: '', buffer: heic },
+    { name: 'unknown.bin', mimeType: 'application/octet-stream', buffer: heic },
+  ];
+  for (const input of edgeCases) {
+    await phone.locator('#photo-input').setInputFiles(input);
+    await phone.getByRole('button', { name: 'この写真を読み取る' }).waitFor();
+    await phone.getByRole('button', { name: '写真を選び直す' }).click();
+  }
+  ok('HEIF with empty MIME and HEIC with no recognized extension are converted from file content');
+  await phone.locator('#photo-input').setInputFiles({ name: 'large.HEIC', mimeType: 'image/heic', buffer: await readFile('tests/fixtures/receipt-large.heic') });
+  await phone.getByRole('button', { name: 'この写真を読み取る' }).waitFor();
+  const largePreview = phone.getByRole('img', { name: '読み取り前のレシート写真' });
+  await largePreview.evaluate(img => img.decode());
+  assert.deepEqual(await largePreview.evaluate(img => [img.naturalWidth, img.naturalHeight]), [1200, 2400]);
+  await phone.getByRole('button', { name: '写真を選び直す' }).click();
+  ok('large HEIC preserves aspect ratio and is resized to the 2400px limit');
+  await phone.locator('#photo-input').setInputFiles({ name: 'broken.HEIC', mimeType: '', buffer: Buffer.from('not a valid heic file') });
+  await phone.getByRole('status').filter({ hasText: 'HEIC写真を変換できませんでした' }).waitFor();
+  await phone.getByRole('button', { name: '写真を選ぶ', exact: true }).waitFor();
+  ok('corrupt HEIC produces a readable error and leaves photo selection usable');
   await phone.getByRole('button', { name: '設定', exact: true }).first().click();
   await phone.locator('#api-key').fill('FAKE_TEST_KEY_NOT_REAL');
   await phone.getByRole('button', { name: '設定を適用' }).click();
@@ -101,7 +145,7 @@ try {
     await route.fulfill({ status, headers, contentType: 'application/json', body: status === 200 ? JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(fixture) }] } }] }) : JSON.stringify({ error: { message: 'quota exceeded' } }) });
   });
   const image = Buffer.from(await phone.evaluate(() => { const c = document.createElement('canvas'); c.width = 200; c.height = 400; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,200,400); x.fillStyle='#111'; x.fillText('TEST RECEIPT',20,40); return c.toDataURL('image/png').split(',')[1]; }), 'base64');
-  await phone.locator('#photo-input').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: image });
+  await phone.locator('#photo-input').setInputFiles({ name: 'receipt.HEIC', mimeType: 'image/heic', buffer: heic });
   await phone.getByRole('button', { name: 'この写真を読み取る' }).click();
   await phone.getByRole('heading', { name: 'レシートを確認' }).waitFor();
   assert.equal(await phone.getByLabel('分類 1', { exact: true }).inputValue(), 'daily');
@@ -110,6 +154,7 @@ try {
   assert.equal(await phone.getByLabel('分類 4', { exact: true }).inputValue(), 'food');
   assert.equal(requests, 1); assert.ok(!captured.url().includes('FAKE_TEST_KEY'));
   assert.equal(captured.headers()['x-goog-api-key'], 'FAKE_TEST_KEY_NOT_REAL');
+  assert.equal(captured.postDataJSON().contents[0].parts[1].inlineData.mimeType, 'image/jpeg');
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await phone.screenshot({ path: 'test-results/mobile-editor.png', fullPage: true });
   ok('photo upload → Gemini-shaped response → four custom category overrides');
