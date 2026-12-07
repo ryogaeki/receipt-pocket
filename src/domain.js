@@ -99,6 +99,7 @@ export function calculateReceipt(receipt) {
   const difference = receipt.receiptTotal == null ? null : total - receipt.receiptTotal;
   if (difference !== null && difference !== 0) issues.push(`明細合計とレシート総額に${money(Math.abs(difference))}の差があります。`);
   if (receipt.taxMode === 'unknown') issues.push('税込・税抜の読み取りを確認してください。');
+  if (receipt.taxMode === 'exclusive' && receipt.items.some(i => i.amount > 0 && i.taxRate !== 0) && !receipt.adjustments.some(a => a.kind === 'tax' && a.amount > 0)) issues.push('税抜の明細ですが、加算する外税がありません。レシートの税額を確認してください。');
   return { categories: Object.fromEntries(CATEGORIES.map((c, i) => [c.id, totals[i]])), itemTotal, adjustmentsTotal, total, difference, issues: [...new Set(issues)] };
 }
 export function emptyReceipt() {

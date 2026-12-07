@@ -25,6 +25,22 @@ test('inclusive receipt does not automatically add tax', () => {
   const calc = calculateReceipt(receipt());
   assert.equal(calc.total, 100); assert.deepEqual(calc.issues, []);
 });
+test('reported 644-yen discrepancy is an extraction mismatch, not category addition', () => {
+  const r = receipt({ receiptTotal: 4880, items: [
+    { name: '食費をまとめた架空のテスト行', category: 'food', amount: 970 },
+    { name: 'お菓子をまとめた架空のテスト行', category: 'snacks', amount: 1164 },
+    { name: '日用品をまとめた架空のテスト行', category: 'daily', amount: 2105 },
+  ], adjustments: [{ label: 'マジ値引', kind: 'discount', amount: -3 }] });
+  const result = calculateReceipt(r);
+  assert.equal(result.itemTotal, 4239); assert.equal(result.total, 4236); assert.equal(result.difference, -644);
+  assert.equal(result.categories.food, 969); assert.equal(result.categories.snacks, 1163); assert.equal(result.categories.daily, 2104);
+  assert.equal(Object.values(result.categories).reduce((a, b) => a + b), 4236);
+});
+test('external-tax mode without a tax line is flagged, never guessed into the total', () => {
+  const result = calculateReceipt(receipt({ taxMode: 'exclusive' }));
+  assert.equal(result.total, 100);
+  assert.ok(result.issues.some(s => s.includes('加算する外税がありません')));
+});
 test('mixed 8% and 10% external tax allocated only to eligible products', () => {
   const r = receipt({ receiptTotal: 2180, taxMode: 'exclusive', items: [
     { name: '食材', category: 'food', amount: 1000, taxRate: 8 },

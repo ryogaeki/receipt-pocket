@@ -10,7 +10,7 @@ const option = (value, label, current) => `<option value="${escape(value)}" ${va
 const categoryOptions = current => CATEGORIES.map(c => option(c.id, c.label, current)).join('');
 let model = MODELS[0].id;
 try { const stored = localStorage.getItem('receipt-pocket-model'); if (MODELS.some(m => m.id === stored)) model = stored; } catch { /* Preferences are optional. */ }
-const state = { view: 'home', month: today().slice(0, 7), receipts: [], draft: null, image: null, selectedImage: null, busy: false, busyText: '', key: '', model, category: '', query: '', error: '', acknowledged: false, demo: false, dirty: false, loading: true, storageError: '' };
+const state = { view: 'home', month: today().slice(0, 7), receipts: [], draft: null, image: null, selectedImage: null, busy: false, busyText: '', key: '', model, category: '', query: '', error: '', acknowledged: false, demo: false, dirty: false, loading: true, storageError: '', rechecking: false, recheck: null };
 let controller, toastTimer, activeLoad = 0;
 
 function toast(message) {
@@ -78,7 +78,16 @@ function adjustmentEditor(a, index) {
 }
 function editorSummary() {
   const r = state.draft, calc = calculateReceipt(r);
-  return `<div class="editor-category-totals">${CATEGORIES.map(c => `<div style="--category-color:${c.color};--category-tint:${c.tint}"><span class="category-icon">${icon(c.icon)}</span><span>${c.label}</span><strong>${money(calc.categories[c.id])}</strong></div>`).join('')}</div><div class="reconciliation"><div><span>商品明細の合計</span><strong>${money(calc.itemTotal)}</strong></div><div><span>税・全体の値引き</span><strong>${money(calc.adjustmentsTotal)}</strong></div><div class="computed-total"><span>分類後の合計</span><strong>${money(calc.total)}</strong></div><div class="${calc.difference === 0 ? 'match' : 'mismatch'}">${icon(calc.difference === 0 ? 'check' : 'info')}<span>${calc.difference === 0 ? 'レシート総額と一致しています' : calc.difference == null ? 'レシート総額を入力すると照合できます' : `レシート総額との差：${money(calc.difference)}`}</span></div></div>${calc.issues.length ? `<div class="review-notice"><strong>${icon('info')}確認すること</strong><ul>${calc.issues.map(i => `<li>${escape(i)}</li>`).join('')}</ul><label class="review-checkbox"><input type="checkbox" id="acknowledge" ${state.acknowledged ? 'checked' : ''}>確認事項を残したまま保存する</label></div>` : ''}<button class="button primary save-button" data-action="save" ${state.busy || calc.issues.length && !state.acknowledged ? 'disabled' : ''}>${icon('check')}${state.busy ? '保存中…' : 'レシートを保存'}</button><p class="save-note">この端末のブラウザに保存します。</p>`;
+  const taxLabel = r.taxMode === 'inclusive' ? '明細は税込として計算' : r.taxMode === 'exclusive' ? '税抜の明細＋外税で計算' : '税込・税抜は未確認';
+  return `<div class="editor-category-totals">${CATEGORIES.map(c => `<div style="--category-color:${c.color};--category-tint:${c.tint}"><span class="category-icon">${icon(c.icon)}</span><span>${c.label}</span><strong>${money(calc.categories[c.id])}</strong></div>`).join('')}</div><div class="reconciliation"><div><span>商品明細の合計</span><strong>${money(calc.itemTotal)}</strong></div><div><span>税・全体の値引き</span><strong>${money(calc.adjustmentsTotal)}</strong></div><div class="computed-total"><span>分類後の合計</span><strong>${money(calc.total)}</strong></div><div><span>読み取ったレシート総額</span><strong>${r.receiptTotal == null ? '未確認' : money(r.receiptTotal)}</strong></div><p class="field-help">${taxLabel}</p><div class="${calc.difference === 0 ? 'match' : 'mismatch'}">${icon(calc.difference === 0 ? 'check' : 'info')}<span>${differenceText(calc)}</span></div></div>${state.image ? `<div class="recheck-actions"><button class="button secondary" data-action="recheck" ${state.busy ? 'disabled' : ''}>${icon('search')}${state.rechecking ? '再照合中…' : '写真と再照合'}</button>${state.rechecking ? '<button class="text-button" data-action="cancel-recheck">キャンセル</button>' : ''}<p class="field-help">写真を再送信して、現在選択中のモデルでAPIを1回利用します。総額そのものも読み直します。</p></div>` : ''}${recheckPanel()}${calc.issues.length ? `<div class="review-notice"><strong>${icon('info')}確認すること</strong><ul>${calc.issues.map(i => `<li>${escape(i)}</li>`).join('')}</ul><label class="review-checkbox"><input type="checkbox" id="acknowledge" ${state.acknowledged ? 'checked' : ''}>確認事項を残したまま保存する</label></div>` : ''}<button class="button primary save-button" data-action="save" ${state.busy || calc.issues.length && !state.acknowledged ? 'disabled' : ''}>${icon('check')}${state.busy ? state.rechecking ? '再照合中…' : '保存中…' : 'レシートを保存'}</button><p class="save-note">この端末のブラウザに保存します。</p>`;
+}
+function differenceText(calc) {
+  return calc.difference === 0 ? 'レシート総額と一致しています' : calc.difference == null ? 'レシート総額を入力すると照合できます' : `レシート総額に対して${money(Math.abs(calc.difference))}${calc.difference < 0 ? '不足しています' : '多くなっています'}`;
+}
+function recheckPanel() {
+  if (!state.recheck) return '';
+  const r = state.recheck, calc = calculateReceipt(r);
+  return `<section class="recheck-result" aria-label="再照合の結果"><h3>再照合の結果</h3><p>現在の内訳はまだ変更していません。</p><dl><div><dt>店名</dt><dd>${escape(r.store || '未確認')}</dd></div><div><dt>購入日</dt><dd>${escape(r.date || '未確認')}</dd></div><div><dt>商品明細</dt><dd>${r.items.length}行</dd></div><div><dt>再照合した明細合計</dt><dd>${money(calc.total)}</dd></div><div><dt>再照合したレシート総額</dt><dd>${r.receiptTotal == null ? '未確認' : money(r.receiptTotal)}</dd></div></dl><p class="${calc.difference === 0 ? 'checked' : 'needs-check'}">${differenceText(calc)}</p><details><summary>再照合した内訳を確認</summary><ul>${r.items.map(i => `<li><span>${escape(i.name)} <small>×${i.quantity}・${CATEGORIES.find(c => c.id === i.category)?.label}</small></span><strong>${i.amount == null ? '未確認' : money(i.amount)}</strong></li>`).join('')}${r.adjustments.map(a => `<li><span>${escape(a.label)}</span><strong>${a.amount == null ? '未確認' : money(a.amount)}</strong></li>`).join('')}</ul>${calc.issues.length ? `<p>${calc.issues.map(escape).join('<br>')}</p>` : ''}${r.note ? `<p>${escape(r.note)}</p>` : ''}</details><p>適用すると店名・日付・内訳・分類を置き換えます。メモは保持します。保存は別途必要です。</p><div class="button-row"><button class="button primary" data-action="apply-recheck" ${state.busy || !r.items.length ? 'disabled' : ''}>結果を適用</button><button class="text-button" data-action="discard-recheck">結果を閉じる</button></div></section>`;
 }
 function editor() {
   const r = state.draft;
@@ -86,12 +95,13 @@ function editor() {
 }
 function render() {
   $('#app').innerHTML = shell(state.view === 'editor' && state.draft ? editor() : state.view === 'history' ? history() : state.view === 'categories' ? rules() : home());
+  if (state.rechecking) document.querySelectorAll('#main input, #main select, #main textarea').forEach(el => { el.disabled = true; });
 }
 function refreshSummary() { const el = $('#editor-summary-content'); if (el) el.innerHTML = editorSummary(); }
-function dirty() { state.dirty = true; state.acknowledged = false; refreshSummary(); }
+function dirty() { state.dirty = true; state.acknowledged = false; state.recheck = null; refreshSummary(); }
 function leaveDraft() {
   if (state.draft && state.dirty && !confirm('保存していない変更があります。破棄して戻りますか？')) return false;
-  state.draft = null; state.image = null; state.dirty = false; state.error = ''; state.demo = false; state.acknowledged = false;
+  state.draft = null; state.image = null; state.dirty = false; state.error = ''; state.demo = false; state.acknowledged = false; state.recheck = null;
   return true;
 }
 function navigate(view) {
@@ -100,7 +110,7 @@ function navigate(view) {
   state.view = view; render(); window.scrollTo({ top: 0 });
 }
 function startDraft(receipt, image = null, demo = false) {
-  state.draft = structuredClone(receipt); state.image = image; state.selectedImage = null; state.view = 'editor'; state.demo = demo; state.dirty = !state.receipts.some(r => r.id === receipt.id); state.acknowledged = false; state.error = ''; render(); window.scrollTo({ top: 0 });
+  state.draft = structuredClone(receipt); state.image = image; state.selectedImage = null; state.view = 'editor'; state.demo = demo; state.dirty = !state.receipts.some(r => r.id === receipt.id); state.acknowledged = false; state.error = ''; state.recheck = null; render(); window.scrollTo({ top: 0 });
 }
 function showSettings() {
   if (state.busy) { toast('読み取り中は設定を変更できません。'); return; }
@@ -150,6 +160,17 @@ async function persistDraft() {
   } catch (error) { state.error = error.message; }
   finally { state.busy = false; render(); window.scrollTo({ top: 0 }); }
 }
+async function recheckDraft() {
+  if (state.busy || !state.draft || !state.image) return;
+  if (!state.key) { showSettings(); return; }
+  const previous = normalizeReceipt(state.draft);
+  state.busy = true; state.rechecking = true; state.recheck = null; state.error = '';
+  controller = new AbortController(); render();
+  try {
+    state.recheck = await analyzeReceipt({ key: state.key, model: state.model, image: state.image, signal: controller.signal, previousReceipt: previous });
+  } catch (error) { state.error = error.message; }
+  finally { state.busy = false; state.rechecking = false; controller = null; render(); }
+}
 function sample() {
   startDraft(normalizeReceipt({ store: 'サンプルストア 中央店', date: today(), receiptTotal: 1642, taxMode: 'inclusive',
     items: [
@@ -181,6 +202,8 @@ document.addEventListener('click', async event => {
     }
     if (action === 'analyze') return await analyze();
     if (action === 'cancel-analysis') return controller?.abort();
+    if (action === 'recheck') return await recheckDraft();
+    if (action === 'cancel-recheck') return controller?.abort();
     if (action === 'clear-photo') { state.selectedImage = null; state.error = ''; render(); return; }
     if (action === 'clear-key') { state.key = ''; $('#api-key').value = ''; toast('APIキーを消去しました'); return; }
     if (action === 'open-receipt') {
@@ -196,6 +219,12 @@ document.addEventListener('click', async event => {
       return download(`receipt-pocket-${action === 'export-all-csv' ? 'all' : state.month}.csv`, toCSV(receipts), 'text/csv;charset=utf-8');
     }
     if (!state.draft || state.busy) return;
+    if (action === 'discard-recheck') { state.recheck = null; refreshSummary(); return; }
+    if (action === 'apply-recheck' && state.recheck?.items.length) {
+      const previous = state.draft;
+      state.draft = { ...state.recheck, id: previous.id, imageId: previous.imageId, createdAt: previous.createdAt, note: previous.note };
+      dirty(); state.error = ''; render(); toast('再照合の結果を適用しました。内容を確認して保存してください。'); return;
+    }
     if (action === 'add-item') { state.draft.items.push({ id: crypto.randomUUID(), name: '', category: 'daily', quantity: 1, amount: null, taxRate: null, needsReview: false, note: '' }); dirty(); render(); return; }
     if (action === 'remove-item') { state.draft.items.splice(Number(button.dataset.index), 1); dirty(); render(); return; }
     if (action === 'add-adjustment') { state.draft.adjustments.push({ id: crypto.randomUUID(), label: '', amount: 0, kind: 'discount', taxRate: null }); dirty(); render(); return; }
